@@ -61,3 +61,5 @@ fi
 
 # 同步修改三频 MLO 默认密码
 [ -f files/etc/uci-defaults/99-sbe1v1k-wifi-mlo ] && sed -i "s/key='12345678'/key='zx6659675'/g" files/etc/uci-defaults/99-sbe1v1k-wifi-mlo
+# 移除 Linux 6.18.67 上游已合入的冲突补丁
+rm -f target/linux/generic/pending-6.18/791-tg3-Fix-DMA-allocations-on-57766-devices.patch
