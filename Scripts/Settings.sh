@@ -51,3 +51,13 @@ if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]]; then
 		echo "qualcommax set up nowifi successfully!"
 	fi
 fi
+# 自动同步 Linux 6.18.67 官方真实 SHA256 哈希
+KVER_618=$(grep -oP '^LINUX_VERSION-6\.18\s*=\s*\K.*' target/linux/generic/kernel-6.18 | tr -d ' ')
+if [ -n "$KVER_618" ]; then
+  REAL_HASH=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc | grep "linux-6.18${KVER_618}.tar.xz" | awk '{print $1}')
+  echo "Fetched linux-6.18${KVER_618}.tar.xz SHA256: $REAL_HASH"
+  [ -n "$REAL_HASH" ] && sed -i "s/^LINUX_KERNEL_HASH-6\.18.*/LINUX_KERNEL_HASH-6.18${KVER_618} = $REAL_HASH/" target/linux/generic/kernel-6.18
+fi
+
+# 同步修改三频 MLO 默认密码
+[ -f files/etc/uci-defaults/99-sbe1v1k-wifi-mlo ] && sed -i "s/key='12345678'/key='zx6659675'/g" files/etc/uci-defaults/99-sbe1v1k-wifi-mlo
