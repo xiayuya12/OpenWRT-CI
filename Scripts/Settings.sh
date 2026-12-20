@@ -3,8 +3,8 @@
 # Copyright (C) 2026 VIKINGYFY
 set -euo pipefail
 
-# 可选环境变量：默认锁定 Linux 6.18.68
-TARGET_KVER="${WRT_KVER_618:-.68}"
+# 固定锁定 Linux 6.18.68（不接受外部环境变量漂移）
+TARGET_KVER=".68"
 
 # 移除 luci-app-attendedsysupgrade
 find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "/attendedsysupgrade/d" {} +
@@ -70,20 +70,39 @@ sed -i -E "s|^(LINUX_VERSION-6\.18[[:space:]]*=[[:space:]]*).*|\1${TARGET_KVER}|
 
 TARBALL="linux-6.18${TARGET_KVER}.tar.xz"
 SHA_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
-REAL_HASH="$(curl -fsSL "$SHA_URL" | awk -v f="$TARBALL" '$2 == f {print $1; exit}')"
-
-if [ -z "$REAL_HASH" ]; then
-	echo "ERROR: failed to fetch SHA256 for ${TARBALL} from ${SHA_URL}" >&2
+if ! grep -qE '^LINUX_VERSION-6\.18[[:space:]]*=[[:space:]]*\.68[[:space:]]*$' "$K618_MK"; then
+	echo "ERROR: failed to lock LINUX_VERSION-6.18 to .68 in ${K618_MK}" >&2
 	exit 1
 fi
 
-if grep -qE "^LINUX_KERNEL_HASH-6\.18${TARGET_KVER}[[:space:]]*=" "$K618_MK"; then
-	sed -i -E "s|^(LINUX_KERNEL_HASH-6\.18${TARGET_KVER}[[:space:]]*=[[:space:]]*).*|\1${REAL_HASH}|" "$K618_MK"
-else
-	printf '\nLINUX_KERNEL_HASH-6.18%s = %s\n' "$TARGET_KVER" "$REAL_HASH" >> "$K618_MK"
+SHA_FILE="$(mktemp)"
+trap 'rm -f "$SHA_FILE"' EXIT
+if ! curl -fsSL --retry 3 --connect-timeout 20 "$SHA_URL" -o "$SHA_FILE"; then
+	echo "ERROR: failed to fetch ${SHA_URL}" >&2
+	exit 1
+fi
+REAL_HASH="$(awk -v f="$TARBALL" '$2 == f {print $1; exit}' "$SHA_FILE")"
+rm -f "$SHA_FILE"
+trap - EXIT
+
+if ! [[ "$REAL_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+	echo "ERROR: failed to fetch a valid SHA256 for ${TARBALL} from ${SHA_URL}" >&2
+	exit 1
+fi
+
+# kernel-6.18 源文件原先只有 .67 的 hash；移除旧的 6.18.x hash 行后
+# 只写入本次 .68 的官方校验值，避免回写后仍残留过期锁值。
+sed -i -E '/^LINUX_KERNEL_HASH-6\.18\.[0-9]+[[:space:]]*=/d' "$K618_MK"
+printf 'LINUX_KERNEL_HASH-6.18%s = %s\n' "$TARGET_KVER" "$REAL_HASH" >> "$K618_MK"
+
+if ! grep -qE "^LINUX_KERNEL_HASH-6\.18\.68[[:space:]]*=[[:space:]]*${REAL_HASH}[[:space:]]*$" "$K618_MK" \
+	|| [[ "$(grep -cE '^LINUX_KERNEL_HASH-6\.18\.' "$K618_MK")" -ne 1 ]]; then
+	echo "ERROR: SHA256 writeback verification failed for ${TARBALL}" >&2
+	exit 1
 fi
 
 echo "Locked ${TARBALL} -> SHA256: ${REAL_HASH}"
+echo "Verified LINUX_VERSION-6.18=.68 and exactly one 6.18.x hash in ${K618_MK}"
 
 # 同步修改三频 MLO 默认密码
 MLO_SCRIPT="./files/etc/uci-defaults/99-sbe1v1k-wifi-mlo"
