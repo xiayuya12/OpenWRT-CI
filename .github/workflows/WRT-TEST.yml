@@ -113,7 +113,7 @@ jobs:
             "1a67bb67b09d7a7ddb782bccd4e2ac59ba02d71158797c9f938785d9cd1f134c  package/network/services/dropbear/patches/100-pubkey_path.patch" \
             "5517210fbf3d6a72592ce74dda7632165c958efc9c1d7a7708c81fbd79bc2d52  package/network/services/dropbear/patches/910-CVE-2026-146431-libtomcrypt-timing.patch" \
             "f80568232f7d539219117f1d79732a078d96879a92ec600a59fce2d91cb0fd29  package/network/services/dropbear/patches/911-CVE-2026-146431-ecdsa-signing-randomisation.patch"; do
-            echo "$expected" | sha256sum -c -
+            (cd "$GITHUB_WORKSPACE/wrt" && echo "$expected" | sha256sum -c -)
           done
 
       - name: Restore build host cache for RAM-boot compilation
