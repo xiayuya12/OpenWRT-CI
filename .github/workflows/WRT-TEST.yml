@@ -99,8 +99,10 @@ jobs:
       - name: Prepare restored build cache stamps
         if: inputs.build_ramboot == true && steps.cache-restore.outputs.cache-matched-key != ''
         run: |
-          find "./wrt/staging_dir" -type d -name stamp -not -path "*target*" -print0 |
-            xargs -0 -r -I{} find "{}" -type f -exec touch {} +
+          find "./wrt/staging_dir" -type d -name stamp -not -path "*target*" |
+            while read -r DIR; do
+              find "$DIR" -type f -exec touch {} +
+            done
           mkdir -p ./wrt/tmp
           echo 1 > ./wrt/tmp/.build
           echo "restored build cache: ${{ steps.cache-restore.outputs.cache-matched-key }}"
