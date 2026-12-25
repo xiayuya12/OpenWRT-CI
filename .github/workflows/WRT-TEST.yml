@@ -31,6 +31,7 @@ env:
   WRT_WIFI: none
   WRT_CACHE_PREFIX: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx
   WRT_CACHE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8
+  WRT_CACHE_PROBE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8-probe671-v1
 
 jobs:
   prepare-probe:
@@ -89,7 +90,7 @@ jobs:
         if: inputs.build_ramboot == true
         uses: actions/cache/restore@v4
         with:
-          key: ${{ env.WRT_CACHE_KEY }}
+          key: ${{ env.WRT_CACHE_PROBE_KEY }}
           restore-keys: ${{ env.WRT_CACHE_PREFIX }}-
           path: |
             ./wrt/.ccache
@@ -162,7 +163,21 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/wrt"
-          make -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/build.log"
+          mkdir -p "$GITHUB_WORKSPACE/build-reports"
+          make -j"$(nproc)" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
+            tee "$GITHUB_WORKSPACE/probe-report/build.log" || \
+            make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv" 2>&1 |
+            tee "$GITHUB_WORKSPACE/probe-report/build-serial.log"
+
+      - name: Save isolated build progress cache
+        if: always() && inputs.build_ramboot == true && steps.cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ env.WRT_CACHE_PROBE_KEY }}
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
 
       - name: Build source audit and failure evidence
         if: always()
@@ -216,6 +231,15 @@ jobs:
             fit-upload/*sbe1v1k*initramfs*.itb
             fit-upload/sha256sums.txt
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload failure diagnostics when RAM-boot compilation fails
+        if: failure() && inputs.build_ramboot == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-6.18.71-build-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: probe-report/
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Mark probe failed when target/linux/prepare failed
