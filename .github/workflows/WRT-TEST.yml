@@ -31,7 +31,7 @@ env:
   WRT_WIFI: none
   WRT_CACHE_PREFIX: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx
   WRT_CACHE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8
-  WRT_CACHE_PROBE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8-probe671-v2
+  WRT_CACHE_PROBE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8-probe671-v3
 
 jobs:
   prepare-probe:
@@ -173,6 +173,12 @@ jobs:
         run: |
           set -euo pipefail
           cat "$GITHUB_WORKSPACE/Config/IPQ95XX.txt" "$GITHUB_WORKSPACE/Config/GENERAL.txt" > .config
+          # Formal production .config keeps INITRAMFS=n. This isolated probe
+          # overrides only the image variant to produce the Boot-from-RAM FIT.
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=n$' .config
+          sed -i 's/^CONFIG_TARGET_ROOTFS_INITRAMFS=n$/CONFIG_TARGET_ROOTFS_INITRAMFS=y/' .config
+          grep -n '^CONFIG_TARGET_ROOTFS_INITRAMFS=' .config \
+            | tee "$GITHUB_WORKSPACE/probe-report/ramboot-config.txt"
           "$GITHUB_WORKSPACE/Scripts/Settings.sh" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/settings-lock.log"
           "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
           make defconfig -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/defconfig.log"
@@ -256,6 +262,8 @@ jobs:
           BIN="$GITHUB_WORKSPACE/wrt/bin/targets/qualcommbe/ipq95xx"
           OUT="$GITHUB_WORKSPACE/fit-upload"
           mkdir -p "$OUT"
+          find "$GITHUB_WORKSPACE/wrt/bin" -maxdepth 4 -type f -printf '%P\t%s bytes\n' \
+            | sort | tee "$GITHUB_WORKSPACE/probe-report/bin-files.txt"
           shopt -s nullglob
           FIT=("$BIN"/*sbe1v1k*initramfs*.itb)
           [ "${#FIT[@]}" -eq 1 ] || { echo "expected one SBE1V1K initramfs FIT, got ${#FIT[@]}"; exit 1; }
