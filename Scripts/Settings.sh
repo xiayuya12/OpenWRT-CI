@@ -3,8 +3,8 @@
 # Copyright (C) 2026 VIKINGYFY
 set -euo pipefail
 
-# 固定锁定 Linux 6.18.70（不接受外部环境变量漂移）
-TARGET_KVER=".70"
+# 固定锁定 Linux 6.18.71（不接受外部环境变量漂移）
+TARGET_KVER=".71"
 
 # 移除 luci-app-attendedsysupgrade
 find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "/attendedsysupgrade/d" {} +
@@ -59,7 +59,7 @@ if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]] && [[ "${WRT_WIFI:-}" == "WIFI-NO" 
 	echo "qualcommax set up nowifi successfully!"
 fi
 
-# 锁定 Linux 6.18.70 版本、同步官方真实 SHA256 哈希
+# 锁定 Linux 6.18.71 版本、同步官方真实 SHA256 哈希
 K618_MK="./target/linux/generic/kernel-6.18"
 if [ ! -f "$K618_MK" ]; then
 	echo "ERROR: ${K618_MK} not found, cannot lock Linux 6.18${TARGET_KVER}" >&2
@@ -70,8 +70,8 @@ sed -i -E "s|^(LINUX_VERSION-6\.18[[:space:]]*=[[:space:]]*).*|\1${TARGET_KVER}|
 
 TARBALL="linux-6.18${TARGET_KVER}.tar.xz"
 SHA_URL="https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc"
-if ! grep -qE '^LINUX_VERSION-6\.18[[:space:]]*=[[:space:]]*\.70[[:space:]]*$' "$K618_MK"; then
-	echo "ERROR: failed to lock LINUX_VERSION-6.18 to .70 in ${K618_MK}" >&2
+if ! grep -qE '^LINUX_VERSION-6\.18[[:space:]]*=[[:space:]]*\.71[[:space:]]*$' "$K618_MK"; then
+	echo "ERROR: failed to lock LINUX_VERSION-6.18 to .71 in ${K618_MK}" >&2
 	exit 1
 fi
 
@@ -91,18 +91,18 @@ if ! [[ "$REAL_HASH" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 
 # kernel-6.18 源文件原先只有 .67 的 hash；移除旧的 6.18.x hash 行后
-# 只写入本次 .70 的官方校验值，避免回写后仍残留过期锁值。
+# 只写入本次 .71 的官方校验值，避免回写后仍残留过期锁值。
 sed -i -E '/^LINUX_KERNEL_HASH-6\.18\.[0-9]+[[:space:]]*=/d' "$K618_MK"
 printf 'LINUX_KERNEL_HASH-6.18%s = %s\n' "$TARGET_KVER" "$REAL_HASH" >> "$K618_MK"
 
-if ! grep -qE "^LINUX_KERNEL_HASH-6\.18\.70[[:space:]]*=[[:space:]]*${REAL_HASH}[[:space:]]*$" "$K618_MK" \
+if ! grep -qE "^LINUX_KERNEL_HASH-6\.18\.71[[:space:]]*=[[:space:]]*${REAL_HASH}[[:space:]]*$" "$K618_MK" \
 	|| [[ "$(grep -cE '^LINUX_KERNEL_HASH-6\.18\.' "$K618_MK")" -ne 1 ]]; then
 	echo "ERROR: SHA256 writeback verification failed for ${TARBALL}" >&2
 	exit 1
 fi
 
 echo "Locked ${TARBALL} -> SHA256: ${REAL_HASH}"
-echo "Verified LINUX_VERSION-6.18=.70 and exactly one 6.18.x hash in ${K618_MK}"
+echo "Verified LINUX_VERSION-6.18=.71 and exactly one 6.18.x hash in ${K618_MK}"
 
 # 同步修改三频 MLO 默认密码
 MLO_SCRIPT="./files/etc/uci-defaults/99-sbe1v1k-wifi-mlo"
