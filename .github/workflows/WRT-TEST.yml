@@ -1,12 +1,13 @@
-name: SBE1V1K 6.18.71 prepare-only probe
+name: SBE1V1K 6.18.71 isolated validation build
 
-# Isolated formal-repo probe. It never compiles world firmware and never
-# creates or modifies a Release. Source is the frozen production commit.
+# Isolated formal-repo validation. It builds only the selected SBE1V1K image
+# variant, never creates/modifies a Release in the workflow, and reads the
+# frozen production source commit. Release publication is done separately.
 on:
   workflow_dispatch:
     inputs:
       build_ramboot:
-        description: "After prepare succeeds, build and upload ONLY the SBE1V1K Linux 6.18.71 RAM-boot FIT plus sha256sums.txt"
+        description: "After prepare succeeds, build and upload ONLY the SBE1V1K Linux 6.18.71 mainline squashfs sysupgrade plus sha256sums.txt"
         type: boolean
         default: false
 
@@ -56,7 +57,7 @@ jobs:
             echo "baseline_kernel=$BASELINE_KVER"
             echo "target_kernel=$TARGET_KVER"
             echo "official_tarball_sha256=$OFFICIAL_TARBALL_SHA256"
-            echo "scope=prepare-only; no world build; no FIT expected; no Release"
+            echo "scope=prepare plus optional single SBE1V1K mainline squashfs sysupgrade; no workflow Release"
           } | tee "$GITHUB_WORKSPACE/probe-report/run-context.txt"
 
       - name: Install build host dependencies
@@ -173,15 +174,15 @@ jobs:
         run: |
           set -euo pipefail
           cat "$GITHUB_WORKSPACE/Config/IPQ95XX.txt" "$GITHUB_WORKSPACE/Config/GENERAL.txt" > .config
-          # Formal production .config keeps INITRAMFS=n. This isolated probe
-          # overrides only the image variant to produce the Boot-from-RAM FIT.
+          # Keep the verified formal production config and its mainline
+          # squashfs sysupgrade variant. Do not substitute an initramfs image.
           grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=n$' .config
-          sed -i 's/^CONFIG_TARGET_ROOTFS_INITRAMFS=n$/CONFIG_TARGET_ROOTFS_INITRAMFS=y/' .config
-          grep -n '^CONFIG_TARGET_ROOTFS_INITRAMFS=' .config \
-            | tee "$GITHUB_WORKSPACE/probe-report/ramboot-config.txt"
           "$GITHUB_WORKSPACE/Scripts/Settings.sh" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/settings-lock.log"
           "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
           make defconfig -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/defconfig.log"
+          grep -nE '^CONFIG_TARGET_ROOTFS_(INITRAMFS|SQUASHFS|EXT4)=' .config \
+            | tee "$GITHUB_WORKSPACE/probe-report/sysupgrade-image-config.txt"
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=n$' .config
           grep -nE '^(LINUX_VERSION-6\.18|LINUX_KERNEL_HASH-6\.18\.)' target/linux/generic/kernel-6.18 \
             | tee "$GITHUB_WORKSPACE/probe-report/locked-kernel-slot.txt"
           grep -nE 'CONFIG_TARGET_qualcommbe=y|CONFIG_TARGET_qualcommbe_ipq95xx=y|CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y' .config \
@@ -205,14 +206,14 @@ jobs:
             "$GITHUB_WORKSPACE/probe-report/prepare.log" \
             > "$GITHUB_WORKSPACE/probe-report/conflict-log-lines.txt" || true
 
-      - name: Download build dependencies for single RAM-boot FIT
+      - name: Download dependencies for single formal sysupgrade image
         if: success() && inputs.build_ramboot == true && steps.prepare.outputs.exit_code == '0'
         working-directory: ${{ github.workspace }}/wrt
         run: |
           set -euo pipefail
           make -j"$(nproc)" download 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/download.log"
 
-      - name: Compile RAM-boot FIT only (no Release, no full image packaging)
+      - name: Compile formal sysupgrade only (no Release creation in workflow)
         if: success() && inputs.build_ramboot == true && steps.prepare.outputs.exit_code == '0'
         shell: bash
         run: |
@@ -254,43 +255,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Stage ONLY SBE1V1K initramfs FIT and sha256sums.txt
+      - name: Stage ONLY SBE1V1K squashfs sysupgrade and sha256sums.txt
         if: success() && inputs.build_ramboot == true
         shell: bash
         run: |
           set -euo pipefail
           BIN="$GITHUB_WORKSPACE/wrt/bin/targets/qualcommbe/ipq95xx"
-          OUT="$GITHUB_WORKSPACE/fit-upload"
+          OUT="$GITHUB_WORKSPACE/sysupgrade-upload"
           mkdir -p "$OUT"
           find "$GITHUB_WORKSPACE/wrt/bin" -maxdepth 4 -type f -printf '%P\t%s bytes\n' \
             | sort | tee "$GITHUB_WORKSPACE/probe-report/bin-files.txt"
           shopt -s nullglob
-          FIT=("$BIN"/*sbe1v1k*initramfs*.itb)
-          [ "${#FIT[@]}" -eq 1 ] || { echo "expected one SBE1V1K initramfs FIT, got ${#FIT[@]}"; exit 1; }
+          SYS=("$BIN"/*sbe1v1k*squashfs*sysupgrade*.bin)
+          [ "${#SYS[@]}" -eq 1 ] || { echo "expected one SBE1V1K squashfs sysupgrade, got ${#SYS[@]}"; exit 1; }
+          [ "${SYS[0]##*/}" = "immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k-squashfs-sysupgrade.bin" ] \
+            || { echo "unexpected SBE1V1K sysupgrade name: ${SYS[0]##*/}"; exit 1; }
           [ -f "$BIN/sha256sums" ] || { echo "official build sha256sums missing"; exit 1; }
-          name="$(basename "${FIT[0]}")"
+          name="$(basename "${SYS[0]}")"
           (cd "$BIN" && grep -F "$name" sha256sums | sha256sum -c -)
-          cp -f "${FIT[0]}" "$OUT/$name"
+          cp -f "${SYS[0]}" "$OUT/$name"
           cp -f "$BIN/sha256sums" "$OUT/sha256sums.txt"
           {
-            echo "selected_fit=$name"
-            echo "selected_fit_sha256=$(sha256sum "$OUT/$name" | awk '{print $1}')"
+            echo "selected_sysupgrade=$name"
+            echo "selected_sysupgrade_bytes=$(stat -c %s "$OUT/$name")"
+            echo "selected_sysupgrade_sha256=$(sha256sum "$OUT/$name" | awk '{print $1}')"
             echo "sha256sums_sha256=$(sha256sum "$OUT/sha256sums.txt" | awk '{print $1}')"
-          } | tee "$GITHUB_WORKSPACE/probe-report/selected-fit.txt"
+          } | tee "$GITHUB_WORKSPACE/probe-report/selected-sysupgrade.txt"
           find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
 
-      - name: Upload ONLY SBE1V1K initramfs FIT and sha256sums.txt
+      - name: Upload ONLY SBE1V1K squashfs sysupgrade and sha256sums.txt
         if: success() && inputs.build_ramboot == true
         uses: actions/upload-artifact@v4
         with:
-          name: sbe1v1k-6.18.71-ramboot-fit-${{ github.run_id }}-${{ github.run_attempt }}
+          name: sbe1v1k-6.18.71-sysupgrade-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            fit-upload/*sbe1v1k*initramfs*.itb
-            fit-upload/sha256sums.txt
+            sysupgrade-upload/*sbe1v1k*squashfs*sysupgrade*.bin
+            sysupgrade-upload/sha256sums.txt
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload failure diagnostics when RAM-boot compilation fails
+      - name: Upload failure diagnostics when sysupgrade compilation fails
         if: failure() && inputs.build_ramboot == true
         uses: actions/upload-artifact@v4
         with:
