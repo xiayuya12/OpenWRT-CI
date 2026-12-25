@@ -16,6 +16,14 @@ env:
   BASELINE_KVER: "6.18.70"
   TARGET_KVER: "6.18.71"
   OFFICIAL_TARBALL_SHA256: d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536
+  WRT_THEME: vantage
+  WRT_NAME: OWRT
+  WRT_SSID: OWRT
+  WRT_WORD: "12345678"
+  WRT_IP: 192.168.10.1
+  WRT_MARK: xiayuya12
+  WRT_TARGET: qualcommbe
+  WRT_WIFI: none
 
 jobs:
   prepare-probe:
@@ -28,6 +36,7 @@ jobs:
       - name: Record probe revision and frozen inputs
         run: |
           mkdir -p "$GITHUB_WORKSPACE/probe-report"
+          echo "WRT_DATE=$(TZ=UTC-8 date +'%y.%m.%d-%H.%M.%S')" >> "$GITHUB_ENV"
           {
             echo "workflow_revision=$GITHUB_SHA"
             echo "workflow_ref=$GITHUB_REF"
