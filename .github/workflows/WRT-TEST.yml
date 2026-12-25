@@ -1,83 +1,134 @@
-# SPDX-License-Identifier: MIT
-# Copyright (C) 2026 VIKINGYFY
+name: SBE1V1K 6.18.71 prepare-only probe
 
-#CI项目
-name: WRT-TEST
-
-#CI计划
+# Isolated formal-repo probe. It never compiles world firmware and never
+# creates or modifies a Release. Source is the frozen production commit.
 on:
-  #手动编译
   workflow_dispatch:
-    inputs:
-      CONFIG:
-        default: 'MEDIATEK-WIFI-YES'
-        required: true
-        type: choice
-        options:
-          - AIROHA-AN7581
-          - AIROHA-AN7583
-          - IPQ53XX
-          - IPQ60XX-WIFI-NO
-          - IPQ60XX-WIFI-YES
-          - IPQ807X-WIFI-NO
-          - IPQ807X-WIFI-YES
-          - IPQ95XX
-          - MEDIATEK-WIFI-NO
-          - MEDIATEK-WIFI-YES
-          - ROCKCHIP
-          - X86
-          - TEST
-      SOURCE:
-        default: 'VIKINGYFY/immortalwrt'
-        required: true
-        type: choice
-        options:
-          - VIKINGYFY/immortalwrt
-          - immortalwrt/immortalwrt
-      BRANCH:
-        default: 'owrt'
-        required: true
-        type: string
-      PACKAGE:
-        required: false
-        type: string
-      TEST:
-        description: '仅输出配置文件，不编译固件。'
-        default: true
-        required: true
-        type: boolean
 
-#CI权限
-permissions: write-all
+permissions:
+  contents: read
+  actions: read
 
-#CI任务
+env:
+  FROZEN_SOURCE_REPO: xiayuya12/immortalwrt
+  FROZEN_SOURCE_BRANCH: owrt
+  FROZEN_SOURCE_COMMIT: f2cd67e8f189f612a1f1de7c23035e2c5e786da8
+  BASELINE_KVER: "6.18.70"
+  TARGET_KVER: "6.18.71"
+  OFFICIAL_TARBALL_SHA256: d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536
+
 jobs:
-  config:
-    name: ${{inputs.CONFIG}}
-    #调用公用编译核心WRT-CORE.yml
-    uses: ./.github/workflows/WRT-CORE.yml
-    with:
-      #编译配置
-      WRT_CONFIG: ${{inputs.CONFIG}}
-      #默认主题
-      WRT_THEME: vantage
-      #默认主机名
-      WRT_NAME: OWRT
-      #默认WIFI名称
-      WRT_SSID: OWRT
-      #默认WIFI密码
-      WRT_WORD: 12345678
-      #默认地址
-      WRT_IP: 192.168.10.1
-      #默认密码，仅作提示，修改无用
-      WRT_PW: 无
-      #源码链接
-      WRT_REPO: https://github.com/${{inputs.SOURCE}}.git
-      #源码分支
-      WRT_BRANCH: ${{inputs.BRANCH}}
-      #源码名称
-      WRT_SOURCE: ${{inputs.SOURCE}}
-      #插件调整
-      WRT_PACKAGE: ${{inputs.PACKAGE}}
-      #仅输出配置文件
-      WRT_TEST: ${{inputs.TEST || false}}
+  prepare-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout isolated probe branch
+        uses: actions/checkout@v4
+
+      - name: Record probe revision and frozen inputs
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/probe-report"
+          {
+            echo "workflow_revision=$GITHUB_SHA"
+            echo "workflow_ref=$GITHUB_REF"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "runner=$RUNNER_NAME"
+            echo "source_repo=$FROZEN_SOURCE_REPO"
+            echo "source_branch=$FROZEN_SOURCE_BRANCH"
+            echo "source_commit=$FROZEN_SOURCE_COMMIT"
+            echo "baseline_kernel=$BASELINE_KVER"
+            echo "target_kernel=$TARGET_KVER"
+            echo "official_tarball_sha256=$OFFICIAL_TARBALL_SHA256"
+            echo "scope=prepare-only; no world build; no FIT expected; no Release"
+          } | tee "$GITHUB_WORKSPACE/probe-report/run-context.txt"
+
+      - name: Install build host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential bzip2 ca-certificates ccache curl \
+            device-tree-compiler dos2unix file flex g++ gawk git jq \
+            libelf-dev libncurses-dev libssl-dev patch perl pkgconf \
+            python3 python3-pyelftools rsync swig unzip wget xz-utils \
+            zlib1g-dev zstd
+          sudo mkdir -p /mnt/build_wrt
+          sudo chown "$USER:$USER" /mnt/build_wrt
+          ln -s /mnt/build_wrt "$GITHUB_WORKSPACE/wrt"
+
+      - name: Clone frozen 6.18.70 source base
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --single-branch --branch "$FROZEN_SOURCE_BRANCH" \
+            "https://github.com/${FROZEN_SOURCE_REPO}.git" ./wrt/
+          actual="$(git -C ./wrt rev-parse HEAD)"
+          echo "source_actual_commit=$actual" | tee -a "$GITHUB_WORKSPACE/probe-report/run-context.txt"
+          test "$actual" = "$FROZEN_SOURCE_COMMIT"
+          echo "Frozen source verified: $actual"
+
+      - name: Install feeds and formal build customisations
+        working-directory: ${{ github.workspace }}/wrt
+        run: |
+          set -euo pipefail
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          "$GITHUB_WORKSPACE/Scripts/Packages.sh"
+          "$GITHUB_WORKSPACE/Scripts/Handles.sh"
+          "$GITHUB_WORKSPACE/.github/scripts/prepare-i2c-tools.sh"
+
+      - name: Configure IPQ95XX and lock official 6.18.71
+        working-directory: ${{ github.workspace }}/wrt
+        run: |
+          set -euo pipefail
+          cat "$GITHUB_WORKSPACE/Config/IPQ95XX.txt" "$GITHUB_WORKSPACE/Config/GENERAL.txt" > .config
+          "$GITHUB_WORKSPACE/Scripts/Settings.sh" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/settings-lock.log"
+          "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
+          make defconfig -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/defconfig.log"
+          grep -nE '^(LINUX_VERSION-6\.18|LINUX_KERNEL_HASH-6\.18\.)' target/linux/generic/kernel-6.18 \
+            | tee "$GITHUB_WORKSPACE/probe-report/locked-kernel-slot.txt"
+          grep -nE 'CONFIG_TARGET_qualcommbe=y|CONFIG_TARGET_qualcommbe_ipq95xx=y|CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y' .config \
+            | tee "$GITHUB_WORKSPACE/probe-report/target-symbols.txt"
+
+      - name: Run target/linux/prepare probe and capture raw failure logs
+        id: prepare
+        shell: bash
+        run: |
+          set +e
+          set -o pipefail
+          cd "$GITHUB_WORKSPACE/wrt"
+          # No prepare flag can alter the frozen source; all edits stay in this
+          # ephemeral checkout. tee preserves the exact compiler/patch output.
+          make -j"$(nproc)" V=s target/linux/prepare 2>&1 \
+            | tee "$GITHUB_WORKSPACE/probe-report/prepare.log"
+          rc=${PIPESTATUS[0]}
+          printf '%s\n' "$rc" | tee "$GITHUB_WORKSPACE/probe-report/prepare-exit-code.txt"
+          grep -nEi 'FAILED|Hunk #[0-9]+|does not apply|malformed patch|patch: \*\*\*|\.rej|Error [0-9]+|make.*Error' \
+            "$GITHUB_WORKSPACE/probe-report/prepare.log" \
+            > "$GITHUB_WORKSPACE/probe-report/conflict-log-lines.txt" || true
+
+      - name: Build source audit and failure evidence
+        if: always()
+        shell: bash
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/audit-6.18.71-prepare.py" \
+            --wrt "$GITHUB_WORKSPACE/wrt" \
+            --report "$GITHUB_WORKSPACE/probe-report" \
+            --source-commit "$FROZEN_SOURCE_COMMIT" \
+            --workflow-revision "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID"
+
+      - name: Upload failure-logs and source-audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-6.18.71-prepare-${{ github.run_id }}-${{ github.run_attempt }}
+          path: probe-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Mark probe failed when target/linux/prepare failed
+        if: always()
+        shell: bash
+        run: |
+          rc="$(cat "$GITHUB_WORKSPACE/probe-report/prepare-exit-code.txt" 2>/dev/null || echo missing)"
+          echo "SBE1V1K 6.18.71 target/linux/prepare exit code: $rc"
+          test "$rc" = "0"
