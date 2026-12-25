@@ -4,6 +4,11 @@ name: SBE1V1K 6.18.71 prepare-only probe
 # creates or modifies a Release. Source is the frozen production commit.
 on:
   workflow_dispatch:
+    inputs:
+      build_ramboot:
+        description: "After prepare succeeds, build and upload ONLY the SBE1V1K Linux 6.18.71 RAM-boot FIT plus sha256sums.txt"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,11 +29,13 @@ env:
   WRT_MARK: xiayuya12
   WRT_TARGET: qualcommbe
   WRT_WIFI: none
+  WRT_CACHE_PREFIX: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx
+  WRT_CACHE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8
 
 jobs:
   prepare-probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 330
     steps:
       - name: Checkout isolated probe branch
         uses: actions/checkout@v4
@@ -77,6 +84,27 @@ jobs:
           test "$actual" = "$FROZEN_SOURCE_COMMIT"
           echo "Frozen source verified: $actual"
 
+      - name: Restore build host cache for RAM-boot compilation
+        id: cache-restore
+        if: inputs.build_ramboot == true
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ env.WRT_CACHE_KEY }}
+          restore-keys: ${{ env.WRT_CACHE_PREFIX }}-
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Prepare restored build cache stamps
+        if: inputs.build_ramboot == true && steps.cache-restore.outputs.cache-matched-key != ''
+        run: |
+          find "./wrt/staging_dir" -type d -name stamp -not -path "*target*" -print0 |
+            xargs -0 -r -I{} find "{}" -type f -exec touch {} +
+          mkdir -p ./wrt/tmp
+          echo 1 > ./wrt/tmp/.build
+          echo "restored build cache: ${{ steps.cache-restore.outputs.cache-matched-key }}"
+
       - name: Install feeds and formal build customisations
         working-directory: ${{ github.workspace }}/wrt
         run: |
@@ -114,9 +142,25 @@ jobs:
             | tee "$GITHUB_WORKSPACE/probe-report/prepare.log"
           rc=${PIPESTATUS[0]}
           printf '%s\n' "$rc" | tee "$GITHUB_WORKSPACE/probe-report/prepare-exit-code.txt"
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
           grep -nEi 'FAILED|Hunk #[0-9]+|does not apply|malformed patch|patch: \*\*\*|\.rej|Error [0-9]+|make.*Error' \
             "$GITHUB_WORKSPACE/probe-report/prepare.log" \
             > "$GITHUB_WORKSPACE/probe-report/conflict-log-lines.txt" || true
+
+      - name: Download build dependencies for single RAM-boot FIT
+        if: success() && inputs.build_ramboot == true && steps.prepare.outputs.exit_code == '0'
+        working-directory: ${{ github.workspace }}/wrt
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)" download 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/download.log"
+
+      - name: Compile RAM-boot FIT only (no Release, no full image packaging)
+        if: success() && inputs.build_ramboot == true && steps.prepare.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/wrt"
+          make -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/build.log"
 
       - name: Build source audit and failure evidence
         if: always()
@@ -130,11 +174,45 @@ jobs:
             --run-id "$GITHUB_RUN_ID"
 
       - name: Upload failure-logs and source-audit
-        if: always()
+        if: always() && inputs.build_ramboot != true
         uses: actions/upload-artifact@v4
         with:
           name: sbe1v1k-6.18.71-prepare-${{ github.run_id }}-${{ github.run_attempt }}
           path: probe-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage ONLY SBE1V1K initramfs FIT and sha256sums.txt
+        if: success() && inputs.build_ramboot == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$GITHUB_WORKSPACE/wrt/bin/targets/qualcommbe/ipq95xx"
+          OUT="$GITHUB_WORKSPACE/fit-upload"
+          mkdir -p "$OUT"
+          shopt -s nullglob
+          FIT=("$BIN"/*sbe1v1k*initramfs*.itb)
+          [ "${#FIT[@]}" -eq 1 ] || { echo "expected one SBE1V1K initramfs FIT, got ${#FIT[@]}"; exit 1; }
+          [ -f "$BIN/sha256sums" ] || { echo "official build sha256sums missing"; exit 1; }
+          name="$(basename "${FIT[0]}")"
+          (cd "$BIN" && grep -F "$name" sha256sums | sha256sum -c -)
+          cp -f "${FIT[0]}" "$OUT/$name"
+          cp -f "$BIN/sha256sums" "$OUT/sha256sums.txt"
+          {
+            echo "selected_fit=$name"
+            echo "selected_fit_sha256=$(sha256sum "$OUT/$name" | awk '{print $1}')"
+            echo "sha256sums_sha256=$(sha256sum "$OUT/sha256sums.txt" | awk '{print $1}')"
+          } | tee "$GITHUB_WORKSPACE/probe-report/selected-fit.txt"
+          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+
+      - name: Upload ONLY SBE1V1K initramfs FIT and sha256sums.txt
+        if: success() && inputs.build_ramboot == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbe1v1k-6.18.71-ramboot-fit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            fit-upload/*sbe1v1k*initramfs*.itb
+            fit-upload/sha256sums.txt
           if-no-files-found: error
           retention-days: 14
 
