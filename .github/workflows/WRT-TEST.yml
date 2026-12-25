@@ -31,7 +31,7 @@ env:
   WRT_WIFI: none
   WRT_CACHE_PREFIX: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx
   WRT_CACHE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8
-  WRT_CACHE_PROBE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8-probe671-v1
+  WRT_CACHE_PROBE_KEY: wrt-xiayuya12-immortalwrt-owrt-qualcommbe-ipq95xx-f2cd67e8f189f612a1f1de7c23035e2c5e786da8-probe671-v2
 
 jobs:
   prepare-probe:
@@ -99,6 +99,22 @@ jobs:
           # Only the overview template hunk changes: line 64, 8-line context
           # with the new upstream statusUI assignment; same business edit.
           sed -n '36,46p' "$DEST"
+
+      - name: Apply refreshed 004 and audited 25.12.7 security backports overlay
+        run: |
+          set -euo pipefail
+          OV="$GITHUB_WORKSPACE/.github/sbe1v1k-6.18.71/overlay"
+          cp -a "$OV/." "$GITHUB_WORKSPACE/wrt/"
+          echo "Applied isolated overlay files:"
+          (cd "$OV" && find . -type f | sort)
+          # Verify the critical changed files made it into the ephemeral build.
+          for expected in \
+            "9c37c4c5103925303448cc7d9a3f0a18c4e6c53d2c8a035870c1b522f1b476ca  package/emortal/luci-app-router-tool/patches/004-integrate-wireless-settings.patch" \
+            "1a67bb67b09d7a7ddb782bccd4e2ac59ba02d71158797c9f938785d9cd1f134c  package/network/services/dropbear/patches/100-pubkey_path.patch" \
+            "5517210fbf3d6a72592ce74dda7632165c958efc9c1d7a7708c81fbd79bc2d52  package/network/services/dropbear/patches/910-CVE-2026-146431-libtomcrypt-timing.patch" \
+            "f80568232f7d539219117f1d79732a078d96879a92ec600a59fce2d91cb0fd29  package/network/services/dropbear/patches/911-CVE-2026-146431-ecdsa-signing-randomisation.patch"; do
+            echo "$expected" | sha256sum -c -
+          done
 
       - name: Restore build host cache for RAM-boot compilation
         id: cache-restore
