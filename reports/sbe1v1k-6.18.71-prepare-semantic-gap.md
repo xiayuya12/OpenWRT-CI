@@ -118,3 +118,33 @@ Minimal-rebase basis (recorded, **not applied**):
 4. Treat prepare exit0 as patch-application success only, not proof that
    fuzzy hunks are semantically correct or that firmware boots. Compile/FIT
    and hardware checks remain separate evidence.
+
+## Optional RAM-boot FIT build attempts (no FIT produced)
+
+These attempts are separate from the successful prepare result above. They
+did not modify the patch payloads, kernel version, source base, main branch or
+any Release.
+
+- Build-mode run **51733803889**, revision
+  `2f81481ad5fabeb92e6bf722d7322c1b94147b0a`: `target/linux/compile`
+  completed, then parallel `make world` stopped at
+  `package/feeds/packages/libpam failed to build`; no detail was visible
+  without the serial fallback.
+- Build-mode run **51738178915**, revision
+  `1a754192e236a5f844ef419f65b37c4d66c4cb98`: after the same parallel
+  libpam stop, the official-style `make -j1 V=s` fallback proceeded.
+  `target/linux/compile` was complete/up to date (`time:
+  target/linux/compile#0.13#0.28#0.40`). The fallback then stopped in the
+  userspace package `package/emortal/luci-app-router-tool`, patch
+  `003-align-overview-port-traffic-counters.patch`: its hunk for
+  `root/usr/share/ucode/luci/template/admin_status/overview-router-tool.ut`
+  failed at line 62 and saved the package's own `.rej`.
+  This is not a `target/linux/prepare` reject and not one of this task's
+  kernel `.orig` inventory. It is an unpinned external optional LuCI package
+  drift relative to the earlier production build; no package/source edit or
+  exclusion was made to force a FIT.
+- Consequently **no FIT and no FIT sha256sums were produced/uploaded** for
+  6.18.71. The only uploaded artifact for run 51738178915 is failure
+  diagnostics (`sbe1v1k-6.18.71-build-failure-51738178915-1`, id
+  17832480325). No Release was created, and no 6.18.71 image is offered as a
+  Boot-from-RAM deliverable.
