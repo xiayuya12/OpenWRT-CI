@@ -85,6 +85,21 @@ jobs:
           test "$actual" = "$FROZEN_SOURCE_COMMIT"
           echo "Frozen source verified: $actual"
 
+      - name: Refresh only 003 router-tool hunk context for build
+        run: |
+          set -euo pipefail
+          REL=package/emortal/luci-app-router-tool/patches/003-align-overview-port-traffic-counters.patch
+          SRC="$GITHUB_WORKSPACE/.github/sbe1v1k-6.18.71/overlay/$REL"
+          DEST="$GITHUB_WORKSPACE/wrt/$REL"
+          test -f "$SRC"
+          cp -f "$SRC" "$DEST"
+          got="$(sha256sum "$DEST" | awk '{print $1}')"
+          test "$got" = "3be8a40657615b4f973408b7fcc0180632a58e97d6df95d375c740d55a71740d"
+          echo "003 patched: $got $REL"
+          # Only the overview template hunk changes: line 64, 8-line context
+          # with the new upstream statusUI assignment; same business edit.
+          sed -n '36,46p' "$DEST"
+
       - name: Restore build host cache for RAM-boot compilation
         id: cache-restore
         if: inputs.build_ramboot == true
@@ -118,6 +133,24 @@ jobs:
           "$GITHUB_WORKSPACE/Scripts/Packages.sh"
           "$GITHUB_WORKSPACE/Scripts/Handles.sh"
           "$GITHUB_WORKSPACE/.github/scripts/prepare-i2c-tools.sh"
+
+      - name: Pin and verify audited LuCI feed revision for 003
+        working-directory: ${{ github.workspace }}/wrt
+        run: |
+          set -euo pipefail
+          LUCI_COMMIT=d350e7c51abb1a82488bc9c90ba65e4c5604e8b9
+          actual="$(git -C feeds/luci rev-parse HEAD)"
+          if [ "$actual" != "$LUCI_COMMIT" ]; then
+            git -C feeds/luci fetch --depth=1 origin "$LUCI_COMMIT"
+            git -C feeds/luci checkout --detach "$LUCI_COMMIT"
+            actual="$(git -C feeds/luci rev-parse HEAD)"
+          fi
+          test "$actual" = "$LUCI_COMMIT"
+          echo "audited_luci_commit=$actual" | tee -a "$GITHUB_WORKSPACE/probe-report/run-context.txt"
+          sha256sum feeds/luci/modules/luci-mod-status/ucode/template/admin_status/index.ut \
+            | tee -a "$GITHUB_WORKSPACE/probe-report/run-context.txt"
+          test "$(sha256sum feeds/luci/modules/luci-mod-status/ucode/template/admin_status/index.ut | awk '{print $1}')" \
+            = "9d189a0f3d670690ec62e3ee1156a01e901f3152305b99777fcc464fe3c2d6aa"
 
       - name: Configure IPQ95XX and lock official 6.18.71
         working-directory: ${{ github.workspace }}/wrt
