@@ -182,7 +182,10 @@ jobs:
           make defconfig -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/probe-report/defconfig.log"
           grep -nE '^CONFIG_TARGET_ROOTFS_(INITRAMFS|SQUASHFS|EXT4)=' .config \
             | tee "$GITHUB_WORKSPACE/probe-report/sysupgrade-image-config.txt"
-          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=n$' .config
+          # defconfig omits a boolean=n symbol; verify it was not enabled and
+          # the mainline squashfs variant is explicitly selected.
+          ! grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y$' .config
+          grep -q '^CONFIG_TARGET_ROOTFS_SQUASHFS=y$' .config
           grep -nE '^(LINUX_VERSION-6\.18|LINUX_KERNEL_HASH-6\.18\.)' target/linux/generic/kernel-6.18 \
             | tee "$GITHUB_WORKSPACE/probe-report/locked-kernel-slot.txt"
           grep -nE 'CONFIG_TARGET_qualcommbe=y|CONFIG_TARGET_qualcommbe_ipq95xx=y|CONFIG_TARGET_qualcommbe_ipq95xx_DEVICE_askey_sbe1v1k=y' .config \
